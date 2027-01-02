@@ -34,7 +34,18 @@ export const currentSchool = () => auth?.school ?? null;
 // Another tab changed the school or logged out: this tab must not keep working on the old one
 window.addEventListener('storage', (e) => { if (e.key !== KEY) return; const n = JSON.parse(e.newValue || 'null'); if (!n || n.school !== auth?.school) location.replace(`${location.pathname}#/`), location.reload(); else auth = n; });
 
-export class ApiError extends Error { constructor(status, e) { super(e?.message || L('The server did not answer. Try again.', 'सर्वर से जवाब नहीं मिला। दोबारा कोशिश करें।')); this.status = status; this.code = e?.code; this.details = e?.details; } }
+/** Short technical answers of the server in everyday words. Messages that already explain themselves stay as they are. */
+const PLAIN = {
+  'Something went wrong': ['Something went wrong on our side. Nothing was lost. Wait a minute and try again.', 'हमारी ओर से कुछ गड़बड़ हुई। कुछ खोया नहीं है। एक मिनट बाद फिर कोशिश करें।'],
+  'Invalid data': ['Some details need correcting. Check the marked fields.', 'कुछ जानकारी सुधारनी है। निशान वाले खाने देखें।'],
+  'Invalid query': ['This search cannot be used. Check what you typed and try again.', 'यह खोज नहीं चल सकती। लिखा हुआ जाँचकर फिर कोशिश करें।'],
+  'Permission denied': ['Your login is not allowed to do this. Ask the School Admin for permission.', 'आपके लॉगिन को इसकी अनुमति नहीं है। स्कूल एडमिन से अनुमति माँगें।'],
+  'Already exists': ['This already exists. Use a different name or number.', 'यह पहले से मौजूद है। दूसरा नाम या नंबर लिखें।'],
+  'Linked record exists': ['This is used somewhere else, so it cannot be removed.', 'यह कहीं और इस्तेमाल हो रहा है, इसलिए नहीं हट सकता।'],
+  'Not found': ['This record was not found. It may have been deleted.', 'यह रिकॉर्ड नहीं मिला। शायद हटा दिया गया है।'],
+};
+const plain = (status, m) => (status === 429 ? L('Too many wrong tries. Wait 15 minutes, then try again.', 'बहुत बार गलत कोशिश हुई। 15 मिनट बाद फिर कोशिश करें।') : PLAIN[m] ? L(...PLAIN[m]) : m || L('The server did not answer. Wait a moment and try again.', 'सर्वर से जवाब नहीं मिला। थोड़ी देर में फिर कोशिश करें।'));
+export class ApiError extends Error { constructor(status, e) { super(plain(status, e?.message)); this.status = status; this.code = e?.code; this.details = e?.details; } }
 const send = (method, path, body, token) => {
   const form = body instanceof FormData, h = {};
   if (token) h.authorization = `Bearer ${token}`; if (body && !form) h['content-type'] = 'application/json'; if (state.sessionId && auth?.school) h['x-session-id'] = String(state.sessionId);

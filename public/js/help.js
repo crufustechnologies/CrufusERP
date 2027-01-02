@@ -1,4 +1,5 @@
-import { el, L } from './core.js';
+import { state, el, L, get, can, qs } from './core.js';
+import { icon, debounce } from './ui.js';
 
 // Each entry describes the first action and what follows it.
 const steps = {
@@ -15,7 +16,7 @@ const steps = {
   students: ['Search by name or number and open the student’s name. To finish an admission, filter by pending status and check the full form before verification.', 'नाम या नंबर खोजें और विद्यार्थी के नाम पर दबाएँ। प्रवेश पूरा करने के लिए बाकी सत्यापन चुनें और पूरा फ़ॉर्म जाँचें।'],
   'students/:id': ['Check the name, parents, class and documents. Verification assigns the school register number (SR). You can find it here after verification.', 'नाम, माता-पिता, कक्षा और दस्तावेज़ जाँचें। सत्यापन के बाद इसी पेज पर स्कूल रजिस्टर नंबर (SR) मिलेगा।'],
   duplicates: ['Compare the existing record with the new application. Check the student’s identity before approving a second record.', 'पुराना रिकॉर्ड और नया आवेदन मिलाएँ। दूसरी प्रविष्टि की अनुमति देने से पहले पहचान जाँचें।'],
-  'sr-tc': ['Find a verified student by name or SR number. To give a Transfer Certificate (TC), choose Issue TC. Open TC history to print it or correct a mistake by cancelling it.', 'सत्यापित छात्र का नाम या SR नंबर खोजें। स्थानांतरण प्रमाण पत्र के लिए TC जारी करें चुनें। प्रिंट या गलती सुधारने के लिए TC विवरण खोलें।'],
+  'sr-tc': ['Find a verified student by name or SR number. To give a Transfer Certificate (TC), choose Give TC. Open "TCs given" to print it or correct a mistake by cancelling it.', 'सत्यापित छात्र का नाम या SR नंबर खोजें। स्थानांतरण प्रमाण पत्र के लिए TC दें चुनें। प्रिंट या गलती सुधारने के लिए "दिए गए TC" खोलें।'],
   receipts: ['Choose the collection dates. Match the student, amount and receipt number before printing or cancelling a payment receipt.', 'वसूली की तारीखें चुनें। प्रिंट या रद्द करने से पहले विद्यार्थी, राशि और रसीद नंबर मिलाएँ।'],
   import: ['Download the sample Excel file. Enter one student per row, upload the file and fix the reported errors before importing.', 'Excel का नमूना डाउनलोड करें। हर पंक्ति में एक छात्र भरें। फ़ाइल अपलोड करें और बताई गई गलतियाँ सुधारकर आयात करें।'],
   masters: ['Search for a list such as Class or Section. Open it and add the choices staff should see in forms.', 'कक्षा या सेक्शन जैसी सूची खोजें। उसे खोलकर वे विकल्प जोड़ें जो फ़ॉर्म में दिखने चाहिए।'],
@@ -31,48 +32,40 @@ const steps = {
   'roles/:id': ['Choose what members can view or change. Check who uses this role before saving changes for everyone.', 'देखने और बदलाव करने के अधिकार चुनें। सहेजने से पहले देखें कि यह भूमिका किन लोगों को मिली है।'],
   activity: ['Choose the dates and find the person or action. Open the entry to check what changed.', 'तारीखें चुनें और व्यक्ति या काम खोजें। बदलाव देखने के लिए प्रविष्टि खोलें।'],
   school: ['Check the school name and address against official records. Review which features your school uses before saving.', 'स्कूल का नाम और पता कागज़ों से मिलाएँ। सहेजने से पहले चालू सुविधाएँ जाँचें।'],
-  sessions: ['Find the academic year by its dates. Add a new year only if it is missing. Use the year selector at the top to switch years.', 'तारीखों से सत्र खोजें। सत्र मौजूद न हो तो जोड़ें। दूसरे सत्र में काम करने के लिए ऊपर से सत्र चुनें।'],
-  settings: ['Choose the rule you need to change. Check the preview and publish when you want the change to take effect.', 'नियम चुनें और बदलाव का पूर्वावलोकन देखें। बदलाव लागू करने के लिए प्रकाशित करें।'],
+  sessions: ['Find the academic year by its dates. Add a new year only if it is missing. Use the academic year box at the top of the page to switch years.', 'तारीखों से सत्र खोजें। सत्र मौजूद न हो तो जोड़ें। दूसरे सत्र में काम करने के लिए ऊपर से सत्र चुनें।'],
+  settings: ['Choose the rule you need to change. Press "Review changes" to see what will happen. Press "Apply changes" when it is right.', 'नियम बदलें। "बदलाव देखें" दबाकर जाँचें कि क्या होगा। सही हो तो "बदलाव लागू करें" दबाएँ।'],
   password: ['Enter your new password twice. Save it and use it the next time you sign in.', 'नया पासवर्ड दो बार भरकर सहेजें। अगली बार इसी से लॉगिन करें।']
 };
 
+/** "How do I use this page?": closed until asked for, then it stays open on every page */
 export function guide(path) {
-  const key = path.replace(/^clients\/:id\//, '');
-  if (!steps[key]) return null;
-  return el('details.task-guide', {open:localStorage.getItem('erpTips') !== 'closed', ontoggle:e=>localStorage.setItem('erpTips',e.currentTarget.open?'open':'closed')},
-    el('summary', {}, L('How do I use this page?', 'इस पेज पर क्या करें?')),
-    el('p', {}, L(...steps[key])));
+  const key = path.replace(/^clients\/:id\//, ''); if (!steps[key]) return null;
+  const open = (() => { try { return localStorage.getItem('erpTips') === 'open'; } catch { return false; } })();
+  return el('details.guide', { open, ontoggle: (e) => { try { localStorage.setItem('erpTips', e.currentTarget.open ? 'open' : 'closed'); } catch { /* private window */ } } },
+    el('summary', {}, icon('lightbulb'), L('How do I use this page?', 'इस पेज पर क्या करें?')),
+    el('ol', {}, L(...steps[key]).split(/(?<=[.।?])\s+/).filter(Boolean).map((t) => el('li', {}, t))));
 }
 
-export function taskSearch(routes, describe, draw) {
-  const label = L('Find a task', 'काम खोजें');
-  const input = el('input', { type:'search', placeholder:label, 'aria-label':label });
-  const empty = el('p.task-empty', {hidden:true, role:'status'}, L('No match. Try another word or clear the search.', 'कोई काम नहीं मिला। दूसरा शब्द लिखें या खोज हटाएँ।'));
-  const aliases = {
-    masters: 'masters master मास्टर',
-    sessions: 'session year सत्र',
-    users: 'users username password login यूज़र पासवर्ड',
-    roles: 'roles access रोल अनुमति',
-    'sr-tc': 'scholar register school leaving certificate tc transfer टीसी एसआर',
-    activity: 'audit history log लॉग',
-    quick: 'short form छोटा फ़ॉर्म',
-    import: 'excel upload एक्सेल'
-  };
-  const entries = routes.map(r => [r, [r[0], aliases[r[0]], r[2](), describe(r), ...(steps[r[0]] || [])].join(' ').toLowerCase()]);
-  function filter() {
-    const words = input.value.toLowerCase().trim().split(/\s+/);
-    const matches = entries.filter(([,text]) => words.every(word => text.includes(word))).map(([r])=>r);
-    draw(matches, !!input.value.trim());
-    empty.hidden = matches.length > 0;
-  }
-  input.oninput = filter;
-  input.onkeydown = e => {
-    if (e.key === 'Escape' && input.value) {
-      e.preventDefault();
-      input.value = '';
-      filter();
-    }
-  };
-  filter();
-  return el('div.task-search', {}, input, empty);
+/** Other words people use for a page */
+const aliases = {
+  masters: 'masters master मास्टर class section subject dropdown options', sessions: 'session year सत्र', users: 'users username password login teacher यूज़र पासवर्ड', roles: 'roles access रोल अनुमति rights',
+  'sr-tc': 'scholar register school leaving certificate tc transfer टीसी एसआर', activity: 'audit history log लॉग activity', quick: 'short form new student छोटा फ़ॉर्म', admission: 'new student add student नया छात्र', import: 'excel upload old students एक्सेल',
+  receipts: 'payment money collection पैसा', settings: 'rules settings नियम', numbers: 'sr number format series', students: 'verify pending सत्यापन',
+};
+const wordsOf = (t) => t.toLowerCase().trim().split(/\s+/).filter(Boolean);
+/** Search box for everything: pages by name or purpose, and students. Opened with the button or Ctrl + K. */
+export function openSearch(routes, describe) {
+  if (document.querySelector('dialog.palette')) return;
+  const entries = routes.map((r) => [r, [r[2](), r[0], aliases[r[0]], describe(r)].join(' ').toLowerCase()]), mayStudents = !!state.me.school && can('students.view') && !!state.sessionId;
+  const label = mayStudents ? L('Search a page or a student', 'पेज या विद्यार्थी खोजें') : L('Search a page', 'पेज खोजें'), pages = el('div'), people = el('div', { 'aria-live': 'polite' }), none = el('p.dim', { style: 'padding:1rem;margin:0', hidden: true }, L('Nothing found. Try another word.', 'कुछ नहीं मिला। दूसरा शब्द लिखें।'));
+  const d = el('dialog.palette', { 'aria-label': label }), links = () => [...d.querySelectorAll('.results a')], mark = (n) => { const l = links(); l.forEach((a) => a.classList.remove('on')); const a = l[(n + l.length) % l.length]; a?.classList.add('on'); a?.scrollIntoView({ block: 'nearest' }); };
+  const row = (href, name, small, pic) => el('a', { href, onclick: () => d.close() }, icon(pic), el('div', {}, name, small && el('small', {}, small)));
+  const settle = () => { mark(0); none.hidden = links().length > 0; };
+  let turn = 0; const find = debounce(async (t) => { const mine = ++turn; if (!mayStudents || t.length < 2) return people.replaceChildren(), settle(); const r = await get(`/students${qs({ q: t, limit: 6, status: 'all' })}`).catch(() => null); if (mine !== turn || !r) return; people.replaceChildren(...(r.rows.length ? [el('h3', {}, L('Students', 'विद्यार्थी')), ...r.rows.map((s) => row(`#/students/${s.id}`, s.name_en, [[s.class, s.section].filter(Boolean).join(' '), s.father_name && `${L('Father', 'पिता')}: ${s.father_name}`].filter(Boolean).join(', '), 'user'))] : [])); settle(); }, 200);
+  const draw = (t) => { const w = wordsOf(t), hit = entries.filter(([, x]) => w.every((y) => x.includes(y))).sort(([a], [b]) => (w.length ? Number(b[2]().toLowerCase().includes(w[0])) - Number(a[2]().toLowerCase().includes(w[0])) : 0)); pages.replaceChildren(...(hit.length ? [el('h3', {}, L('Pages', 'पेज')), ...hit.map(([r]) => row(`#/${r[0]}`, r[2](), describe(r), r[5]))] : [])); settle(); };
+  const input = el('input', { type: 'search', placeholder: label, 'aria-label': label, autocomplete: 'off', oninput: () => { draw(input.value); find(input.value.trim()); } });
+  d.addEventListener('keydown', (e) => { const l = links(), n = l.findIndex((a) => a.classList.contains('on')); if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); mark(n + (e.key === 'ArrowDown' ? 1 : -1)); } if (e.key === 'Enter' && e.target === input) { e.preventDefault(); l[n]?.click(); } });
+  d.addEventListener('click', (e) => { if (e.target === d) d.close(); }); d.addEventListener('close', () => d.remove());
+  d.append(el('div.in', {}, input, el('div.results', {}, people, pages, none), el('div.palette-foot', {}, el('span', {}, el('kbd', {}, '↑'), ' ', el('kbd', {}, '↓'), ' ', L('to move', 'चुनने के लिए')), el('span', {}, el('kbd', {}, 'Enter'), ' ', L('to open', 'खोलने के लिए')), el('span', {}, el('kbd', {}, 'Esc'), ' ', L('to close', 'बंद करने के लिए')))));
+  document.body.append(d); d.showModal(); draw(''); input.focus();
 }

@@ -62,6 +62,10 @@ npm test                      # khali test database par 83 end-to-end test
 
 - TC, SR register, Promotion aur Certificate ki API taiyar hai, **screen abhi nahi bani**.
 - Nayi screen: `public/js/` mein file banakar `app.js` ke `ROUTES` mein ek line. Text hamesha `el()` se dikhayein, `innerHTML` kabhi nahi (test ise rokta hai). Har label `L('English', 'हिंदी')`.
+- **Design system:** rang, spacing, radius sirf `public/app.css` ke tokens (`--accent`, `--surface`, `--s4` ...) se; screen ke andar rang na likhein. Light aur dark dono wahin se chalte hain.
+- **Taiyar hisse (`ui.js`):** `head`, `btn`, `menu` (More), `table` (phone par apne aap card), `empty`, `stamp`, `facts`, `stat`, `form` / `formModal` (inline jaanch), `ask` (pakka karna), `toast`, `tip`. Icon: `ic('printer', L('Print', 'प्रिंट'))`, shapes `icons.js` mein (Lucide).
+- **Frame:** `shell.js` (menu, upar ki patti, breadcrumb), `login.js`, `home.js` (dashboard), `charts.js`, `help.js` (Ctrl+K khoj aur "Is page par kya karein?"), `terms.js` (kathin shabdon ka matlab: yahan jodte hi har label par "?" aata hai).
+- `ROUTES` ki line: `[pata, menu group, naam, kaun dekhe, screen, icon, ek line ka vivaran]`.
 - Live par HTTPS zaroori hai (password aur Aadhaar). `.env` mein naya lamba `JWT_SECRET` rakhein.
 - Ek browser ke sab tab ek hi school mein rehte hain, taaki galat school mein kaam na ho.
 

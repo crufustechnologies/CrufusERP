@@ -1,91 +1,59 @@
+/**
+ * Table of one list: sort, tick rows, pages. Simple at first: "More columns" adds the less used columns
+ * and a search box under every heading.
+ * columns: [{ t, v, read, order, more, actions }]; actions: shown while rows are ticked; filters(): clears the filters above, isFiltered(): are any set?
+ */
 import { el, L } from './core.js';
-import { btn, table, pager } from './ui.js';
+import { btn, table, pager, icon, ic, empty, term } from './ui.js';
 
-export function masterGrid(out, columns, actions, filters) {
+export function masterGrid(out, allColumns, actions, filters, isFiltered) {
   const selected = new Map(), searches = new Map();
-  let rows = [], page = 1, limit = 100, sort = -1, direction = 1;
-  const summary = el('span.dim', { 'aria-live': 'polite' });
-  const list = el('div',{style:'max-width:100%;overflow-x:auto'}), pages = el('div');
-  const sizes = el('select', { 'aria-label': L('Rows per page','प्रति पृष्ठ'), onchange: e => {
-    limit = Number(e.target.value);
-    draw(1);
-  } }, [10,25,50,100,0].map(n => el('option',{value:String(n), selected:n===100}, n || L('All','सभी'))));
-  sizes.style.width='6rem';
-  const controls = el('div.bar', {}, ...actions, summary,
-    el('label.bar',{style:'margin-left:auto'},L('Rows per page','प्रति पृष्ठ'),sizes));
-  out.replaceChildren(controls,list,pages);
-  const compare = new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
-  const value = (row,index) => {
-    const col = columns[index];
-    const v = col.read ? col.read(row) : col.v(row);
-    return v instanceof Node ? v.textContent : String(v ?? '');
-  };
+  let rows = [], page = 1, limit = 100, sort = null, direction = 1, more = false;
+  const summary = el('b.grow', {}), picked = el('div.selected-bar', { role: 'status', hidden: true }, summary, actions, btn(L('Clear selection', 'चयन हटाएँ'), () => { selected.clear(); draw(page); }, 'small plain'));
+  const count = el('span.dim.num.grow'), list = el('div'), pages = el('div');
+  const sizes = el('select', { style: 'width:6rem', onchange: (e) => { limit = Number(e.target.value); draw(1); } }, [10, 25, 50, 100, 0].map((n) => el('option', { value: String(n), selected: n === 100 }, n || L('All', 'सभी'))));
+  const moreBtn = btn(ic('columns-3', L('More columns', 'ज़्यादा कॉलम')), () => { more = !more; if (!more) { searches.clear(); if (sort?.more) sort = null; } moreBtn.replaceChildren(icon('columns-3'), more ? L('Fewer columns', 'कम कॉलम') : L('More columns', 'ज़्यादा कॉलम')); moreBtn.setAttribute('aria-pressed', String(more)); draw(1); }, 'small plain', { 'aria-pressed': 'false' });
+  const clear = btn(ic('x', L('Clear filters', 'फ़िल्टर हटाएँ')), () => api.reset(), 'small plain');
+  out.replaceChildren(el('div.bar', { style: 'margin-bottom:.5rem' }, count, clear, moreBtn), picked, list, el('div.bar', {}, el('div.grow', {}, pages), el('label.bar.dim.small', { style: 'padding-top:1rem' }, L('Rows on a page', 'एक पेज पर'), sizes)));
+  const compare = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+  const value = (row, col) => { const v = col.read ? col.read(row) : col.v(row); return v instanceof Node ? v.textContent : String(v ?? ''); };
   function draw(next, focus) {
-    const matches = rows.filter(row => {
-      for (const [index, query] of searches) {
-        if (!value(row,index).toLowerCase().includes(query)) return false;
-      }
-      return true;
+    const columns = allColumns.filter((c) => more || !c.more), matches = rows.filter((row) => [...searches].every(([c, q]) => value(row, c).toLowerCase().includes(q)));
+    if (sort) { const key = sort.order || ((row) => value(row, sort)); matches.sort((a, b) => direction * compare.compare(key(a) ?? '', key(b) ?? '')); }
+    const size = limit || matches.length || 1; page = Math.max(1, Math.min(next, Math.ceil(matches.length / size) || 1));
+    const start = (page - 1) * size, visible = matches.slice(start, start + size), toggle = (item, on) => { if (on) selected.set(item.id, item); else selected.delete(item.id); };
+    const all = el('input', { type: 'checkbox', 'aria-label': L('Select all on this page', 'इस पेज के सभी चुनें'), onchange: () => { for (const item of visible) toggle(item, all.checked); draw(page); } });
+    const sync = () => {
+      const n = visible.filter((i) => selected.has(i.id)).length; all.checked = n > 0 && n === visible.length; all.indeterminate = n > 0 && n < visible.length; all.disabled = !visible.length;
+      summary.textContent = L(`${selected.size} selected`, `${selected.size} चुने`); picked.hidden = !selected.size; clear.hidden = !(searches.size || sort || isFiltered()); count.textContent = L(`${matches.length} ${matches.length === 1 ? 'row' : 'rows'}`, `${matches.length} पंक्तियाँ`);
+    };
+    const heads = columns.map((col) => {
+      if (!col.t || col.actions) return col; const on = sort === col;
+      return { ...col, label: col.t, t: [el('button.sort', { type: 'button', 'aria-label': `${col.t}: ${L('sort', 'क्रम बदलें')}`, onclick: () => { direction = on ? -direction : 1; sort = col; draw(1); } }, col.t, icon(on ? (direction === 1 ? 'arrow-up' : 'arrow-down') : 'chevrons-up-down', 14)), [term(col.t)].flat()[1]] };
     });
-    if (sort >= 0) {
-      const key = columns[sort].order || (row=>value(row,sort));
-      matches.sort((a,b) => direction * compare.compare(key(a) ?? '',key(b) ?? ''));
+    const grid = table([{ t: all, label: L('Select', 'चुनें'), v: (item) => el('input', { type: 'checkbox', checked: selected.has(item.id), 'aria-label': `${L('Select', 'चुनें')} ${item.name_en}`, onchange: (e) => { toggle(item, e.target.checked); sync(); } }) }, ...heads], visible, { off: (i) => !i.is_active });
+    const inputs = new Map();
+    if (visible.length) {
+      grid.querySelector('table').classList.add('gridlist');
+      if (more) grid.querySelector('thead').append(searchRow(columns, inputs));
+      list.replaceChildren(grid);
+    } else {
+      const none = empty(rows.length ? L('Nothing matches', 'कुछ नहीं मिला') : L('This list is empty', 'यह सूची खाली है'), rows.length ? L('Change the search, or clear the filters.', 'खोज बदलें या फ़िल्टर हटाएँ।') : L('Use Add to write the first choice.', '"जोड़ें" से पहला विकल्प लिखें।'), null, rows.length ? 'search' : 'list');
+      list.replaceChildren(...(more && searches.size ? [el('div.table', {}, el('table.gridlist', {}, el('thead', {}, el('tr', {}, el('th'), columns.map((c) => el('th', { scope: 'col' }, c.t))), searchRow(columns, inputs))))] : []), none);
     }
-    const size = limit || matches.length || 1;
-    page = Math.max(1,Math.min(next,Math.ceil(matches.length/size)));
-    const start = (page-1)*size, visible = matches.slice(start,start+size);
-    const all = el('input',{type:'checkbox','aria-label':L('Select page','पृष्ठ चुनें'),onchange:()=>{
-      for(const item of visible) toggle(item,all.checked);
-      draw(page);
-    }});
-    function toggle(item,on) {
-      if(on) selected.set(item.id,item);
-      else selected.delete(item.id);
-    }
-    const boxes = [];
-    function sync() {
-      const count = visible.filter(item=>selected.has(item.id)).length;
-      all.checked = count>0 && count===visible.length;
-      all.indeterminate = count>0 && count<visible.length;
-      all.disabled = !visible.length;
-      summary.textContent = L(selected.size+' selected',selected.size+' चयनित');
-    }
-    const headers = columns.map((col,index)=>{
-      if(!col.t || col.actions) return col;
-      const input = el('input',{type:'search',value:searches.get(index)||'',placeholder:L('Search','खोजें'),'aria-label':col.t,style:'width:100%;min-width:7rem;padding:.35rem',oninput:e=>{
-        const q = e.target.value.toLowerCase();
-        if(q) searches.set(index,q);
-        else searches.delete(index);
-        selected.clear();
-        draw(1,index);
-      }});
-      boxes[index]=input;
-      const sortBy = () => {
-        direction = sort===index ? -direction : 1;
-        sort=index;
-        draw(1);
-      };
-      return {...col,t:el('div',{style:'display:grid;gap:.25rem;min-width:8.5rem'},btn(col.t+(sort===index ? direction===1?' ↑':' ↓':' ↕'),sortBy,'small plain',{title:'A–Z / Z–A'}),input)};
-    });
-    const cols = [{t:all,v:item=>el('input',{type:'checkbox',checked:selected.has(item.id),'aria-label':item.name_en,onchange:e=>{toggle(item,e.target.checked);sync();}})},
-      {t:L('S.N.','क्र. सं.'),v:(_,n)=>start+n+1},...headers];
-    const grid=table(visible.length?cols:cols.map(c=>({t:c.t,v:()=>''})),visible.length?visible:[{}],{off:i=>!i.is_active});
-    if(!visible.length) {
-      grid.querySelector('tbody').replaceChildren(el('tr',{},el('td',{colSpan:cols.length},L('No matching records','कोई मिलान नहीं'))));
-    }
-    list.replaceChildren(grid);
-    pages.replaceChildren(pager({page,total:matches.length,limit:size},n=>draw(n)));
-    sync();
-    if(boxes[focus]) {
-      boxes[focus].focus({preventScroll:true});
-      const pos=boxes[focus].value.length;
-      boxes[focus].setSelectionRange(pos,pos);
-    }
+    pages.replaceChildren(pager({ page, total: matches.length, limit: size }, (n) => draw(n))); sync();
+    const back = inputs.get(focus); if (back) { back.focus({ preventScroll: true }); back.setSelectionRange(back.value.length, back.value.length); }
   }
-  return {
-    selected:()=>[...selected.values()],
-    set(data,next){ rows=data; selected.clear(); draw(next); },
-    reset(){ searches.clear(); sort=-1; direction=1; selected.clear(); return filters(); },
-    refresh(){draw(page);}
+  const searchRow = (columns, inputs) => el('tr', {}, el('td'), columns.map((col) => {
+    if (!col.t || col.actions) return el('td');
+    const input = el('input', { type: 'search', value: searches.get(col) || '', 'aria-label': `${L('Search in', 'इसमें खोजें:')} ${col.t}`, oninput: (e) => { const q = e.target.value.toLowerCase(); if (q) searches.set(col, q); else searches.delete(col); selected.clear(); draw(1, col); } });
+    inputs.set(col, input); return el('td', {}, input);
+  }));
+  const api = {
+    selected: () => [...selected.values()],
+    set(data, next) { rows = data; selected.clear(); draw(next); },
+    reset() { searches.clear(); sort = null; direction = 1; selected.clear(); return filters(); },
+    refresh() { draw(page); },
   };
+  return api;
 }
