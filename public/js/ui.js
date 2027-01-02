@@ -31,7 +31,7 @@ export function ask(title, body, yes, onYes, { danger, input, required = true } 
 export function table(cols, rows, { empty = L('Nothing here yet.', 'अभी कुछ नहीं है।'), off } = {}) {
   if (!rows.length) return el('p.dim', {}, empty);
   return el('div.table', {}, el('table', {}, el('thead', {}, el('tr', {}, cols.map((c) => el('th', { scope: 'col', class: c.r ? 'r' : '' }, c.t)))),
-    el('tbody', {}, rows.map((r, n) => el('tr', { class: off?.(r) ? 'off' : '' }, cols.map((c) => { const v = c.v(r, n); return el('td', { class: c.r ? 'r num' : '' }, v ?? ''); }))))));
+    el('tbody', {}, rows.map((r, n) => el('tr', { class: off?.(r) ? 'off' : '' }, cols.map((c) => { const v = c.v(r, n); return el('td', { class: c.r ? 'r num' : '', 'data-label': typeof c.t === 'string' ? c.t : '' }, v ?? ''); }))))));
 }
 export function pager(r, go) {
   const last = Math.max(1, Math.ceil(r.total / r.limit)), from = r.total ? (r.page - 1) * r.limit + 1 : 0;
@@ -57,6 +57,7 @@ export const check = (label, checked, onchange, props = {}) => { const i = el('i
  */
 export function form(fields, v = {}) {
   const at = {}, node = el('div.grid', {});
+  if (fields.some(f => f.req)) node.append(el('small.wide.dim', {}, L('Fill in every field marked *.', '* वाले सभी खाने भरें।')));
   for (const f of fields) {
     let i;
     if (f.type === 'check') { const c = check(f.label, v[f.k] ?? f.def, null); at[f.k] = { f, get: () => c.input.checked, node: c }; node.append(el('div.f', { class: f.cls || '' }, el('span', {}, '\u00a0'), c)); continue; }

@@ -70,7 +70,19 @@ test('subject group: each row has its own list', async () => {
 test('enquiry -> follow-up -> admission', async () => {
   const e = ok(await api('POST', '/enquiries', S.clerk, { student_name: 'Enq Child', mobile: '9876511111', class_id: await m('class', '1'), next_follow_up: '2026-12-01' }), 201); assert.equal(e.enquiry_no, 'E26-0001');
   ok(await api('POST', `/enquiries/${e.id}/follow-ups`, S.clerk, { note: 'Will come', status: 'interested', next_follow_up: '2026-12-02' }), 201); assert.equal(ok(await api('GET', '/enquiries?due=true', S.clerk)).total, 1);
-  const s = ok(await admit('1', { name_en: 'Enq Child' }, { enquiry_id: e.id }), 201); const x = ok(await api('GET', `/enquiries/${e.id}`, S.clerk)); assert.deepEqual([x.status_code, x.student_id], ['converted', s.id]); assert.equal((await admit('1', {}, { enquiry_id: e.id })).status, 409); assert.equal((await api('GET', `/enquiries/${e.id}`, S.other)).status, 404);
+  const s = ok(await admit('1', { name_en: 'Enq Child' }, { enquiry_id: e.id }), 201); const x = ok(await api('GET', `/enquiries/${e.id}`, S.clerk)); assert.deepEqual([x.status_code, x.student_id], ['verification', s.id]); assert.equal((await admit('1', {}, { enquiry_id: e.id })).status, 409); assert.equal((await api('GET', `/enquiries/${e.id}`, S.other)).status, 404);
+  const stage = async () => ok(await api('GET', '/enquiries/' + e.id, S.clerk)).status_code;
+  const act = (action, token, body = {}) => api('POST', '/students/' + s.id + '/' + action, token, body);
+  ok(await act('return', S.admin, { reason: 'Check birth date' }));
+  assert.equal(await stage(), 'correction');
+  assert.equal((await act('verify', S.admin)).status, 409);
+  ok(await api('PUT', '/students/' + s.id, S.clerk, { values: { name_en: 'Enq Corrected' } }));
+  ok(await act('resubmit', S.clerk));
+  assert.equal(await stage(), 'verification');
+  ok(await act('reject', S.admin, { reason: 'Seat declined' }));
+  assert.equal(await stage(), 'rejected');
+  ok(await api('POST', '/enquiries/' + e.id + '/reopen', S.admin, {}));
+  assert.equal(await stage(), 'interested');
 });
 test('documents: type from the content, size limit, only this school', async () => {
   const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(500)]), u = `/students/${S.asha}/documents`, photo = await m('document_type', 'photo');

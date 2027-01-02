@@ -129,7 +129,7 @@ async function full(req, db, s) {
   const e = s.enrollment, need = s.status_code === 'pending' && e ? await A.missing(db, req, s, sections) : null;
   const receipts = req.ctx.perms.has('fees.view') || req.ctx.perms.has('fees.add') ? await receiptsOf(db, s.id) : null;
   const { rows: [first] } = await db.query('SELECT name FROM academic_session WHERE id = $1', [s.admission_session_id]);
-  return { id: s.id, admission_session: first.name, student_code: s.student_code, admission_no: s.admission_no, form_level: s.form_level, missing: need && { fields: need.fields.map((x) => ({ field: x.field, label: x.label, message: x.message })), documents: need.documents }, receipts, sr_no: s.sr_no, status_code: s.status_code, status_reason: s.status_reason, status_on: s.status_on, has_login: !!s.user_id, created_by: s.created_by, verified_by: s.verified_by, verified_at: s.verified_at,
+  return { id: s.id, admission_session: first.name, student_code: s.student_code, admission_no: s.admission_no, form_level: s.form_level, missing: need && { fields: need.fields.map((x) => ({ field: x.field, label: x.label, message: x.message })), documents: need.documents }, receipts, sr_no: s.sr_no, status_code: s.status_code, status_reason: s.status_reason, correction_pending: s.status_code === 'pending' && !!s.status_reason, status_on: s.status_on, has_login: !!s.user_id, created_by: s.created_by, verified_by: s.verified_by, verified_at: s.verified_at,
     enrollment: e && { ...e, class: name(e.class_id), section: name(e.section_id), stream: name(e.stream_id), subject_group: name(e.subject_group_id), subjects: e.subject_ids.map(name) },
     values: v, auto, display: text, history: history.map((x) => ({ ...x, class: lists.get(x.class_id)?.name_en, section: lists.get(x.section_id)?.name_en ?? null })), documents, opening_due: due || null };
 }
@@ -155,10 +155,26 @@ router.put('/students/:id', can('students', 'edit'), requireOpenSession, idParam
   res.json(await full(req, DB, await S.getStudent(DB, req, req.id)));
 }));
 
+// Pending admissions retain their seat and duplicate checks while awaiting correction.
+for (const action of ['return', 'resubmit']) {
+  const returning = action === 'return';
+  const schema = returning ? z.object({ reason: z.string().trim().min(3).max(300) }) : z.object({});
+  router.post('/students/:id/' + action, can('students', returning ? 'approve' : 'edit'), requireOpenSession, idParam, body(schema), h(async (req, res) => {
+    await tx(async (db) => {
+      const s = await S.getStudent(db, req, req.id, { lock: true });
+      if (s.status_code !== 'pending' || !!s.status_reason === returning) throw E.conflict('Admission stage changed. Refresh the record.');
+      await S.setStatus(db, req, s, 'pending', req.body.reason || null);
+      await audit(db, req, { action, entity: 'student', entityId: s.id, summary: returning ? 'Returned for correction: ' + req.body.reason : 'Resubmitted for verification' });
+    });
+    res.json({ ok: true });
+  }));
+}
+
 router.post('/students/:id/verify', can('students', 'approve'), requireOpenSession, idParam, body(z.object({ sr_no: z.string().trim().regex(/^[A-Za-z0-9/_.-]{1,30}$/).optional() })), h(async (req, res) => {
   const out = await tx(async (db) => {
     const s = await S.getStudent(db, req, req.id, { lock: true });
     if (s.status_code !== 'pending') throw E.conflict('This admission is not waiting for verification');
+    if (s.status_reason) throw E.conflict('Resubmit the corrected form before verification');
     if (s.created_by === req.ctx.userId && await getSetting(req.ctx.schoolId, 'students.verify_by_other', db)) throw E.forbidden('Another user must verify this admission. (Can be changed in Settings)');
     const need = await A.missing(db, req, s); // no SR No. before the whole form is there
     if (need.fields.length) throw E.bad(`The full form is not complete: ${need.fields.map((x) => x.label || x.field).join(', ')}`, need.fields);

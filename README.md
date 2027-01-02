@@ -18,7 +18,7 @@ Developer sirf **catalogue** (kaun-se module aur action hain) badalta hai – `d
 cp .env.example .env          # DATABASE_URL, JWT_SECRET badliye
 npm install
 npm run migrate               # tables + catalogue
-node scripts/create-platform-admin.js crufus.support 'StrongPass@123' "CRUFUS Support"
+node scripts/create-platform-admin.js crufus.support 'StrongPass@123' "KC Group Support"
 npm start                     # http://localhost:4000
 npm test                      # khali test database par 83 end-to-end test
 ```

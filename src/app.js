@@ -32,6 +32,7 @@ app.use('/api', require('./routes/roles'));
 app.use('/api', require('./routes/users'));
 app.use('/api', require('./routes/settings'));
 app.use('/api', require('./routes/activity'));
+app.use('/api', require('./routes/records'));
 app.use('/api', schoolMasters);
 app.use('/api', require('./routes/forms'));
 app.use('/api', require('./routes/enquiries'));
