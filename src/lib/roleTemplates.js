@@ -10,6 +10,9 @@ module.exports = [
   { name: 'School Admin', name_hi: 'स्कूल एडमिन', is_owner: true, description: 'Full control. Cannot be deleted or limited.' },
   { name: 'Principal', name_hi: 'प्रधानाचार्य', description: 'Sees everything, approves, cannot change roles or system settings.',
     allExcept: ['roles.add', 'roles.edit', 'roles.delete', 'users.delete', 'backup.import', 'settings.edit', 'school_profile.edit', 'forms.add', 'forms.edit', 'forms.delete'] },
+  { name: 'Management', name_hi: 'प्रबंधन', description: 'Read school registers and review distribution reports.', perms: {
+      registers: ['view'], students: ['view'], sr_tc: ['view']
+  } },
   { name: 'Teacher', name_hi: 'शिक्षक', description: 'Only own classes / subjects.', perms: {
       students: R(['view', 'print'], 'assigned'), attendance: R(['view', 'add', 'edit', 'print'], 'assigned'),
       academics: R(['view', 'add', 'edit', 'print'], 'assigned'), lesson_tracking: R(['view', 'add', 'edit', 'print', 'export'], 'assigned'),
@@ -28,10 +31,10 @@ module.exports = [
       library: '*', students: ['view'], calendar: ['view'], leave: R(['view', 'add'], 'own') } },
   { name: 'Student', name_hi: 'छात्र', kind: 'student', description: 'Own records only (app / portal).', perms: {
       mobile_app: ['view'], attendance: R(['view'], 'own'), academics: R(['view'], 'own'), lesson_tracking: R(['view'], 'own'),
-      exams: R(['view'], 'own'), fees: ['view'], timetable: R(['view'], 'own'), calendar: ['view'], news_events: ['view'],
+      exams: R(['view'], 'own'), fees: R(['view'], 'own'), timetable: R(['view'], 'own'), calendar: ['view'], news_events: ['view'],
       leave: R(['view', 'add'], 'own'), complaints: R(['view', 'add'], 'own'), library: ['view'] } },
   { name: 'Parent', name_hi: 'अभिभावक', description: 'Own child only (app / portal).', perms: {
       mobile_app: ['view'], attendance: R(['view'], 'own'), academics: R(['view'], 'own'), exams: R(['view'], 'own'),
-      fees: ['view'], timetable: R(['view'], 'own'), calendar: ['view'], news_events: ['view'],
+      fees: R(['view'], 'own'), timetable: R(['view'], 'own'), calendar: ['view'], news_events: ['view'],
       leave: R(['view', 'add'], 'own'), complaints: R(['view', 'add'], 'own'), communication: R(['view'], 'own') } },
 ];

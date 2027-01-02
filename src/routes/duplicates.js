@@ -23,11 +23,19 @@ router.post('/duplicate-requests', canAny(['students', 'add'], ['students', 'edi
   if (!matches) throw E.bad('There is no duplicate any more. Save the form normally.');
   await dryRun((db) => k.run(db, { dupAllowed: true, ctx: req.ctx, scope: req.scope, get: req.get.bind(req), ip: req.ip }, { ...row, payload: { ...payload, duplicate_reason: b.reason } }));
   const out = await tx(async (db) => {
+    // Serialize submissions for this school before checking existing JSONB forms.
+    await db.query("SELECT pg_advisory_xact_lock(hashtext('duplicate_request'), hashtext($1::text))", [req.ctx.schoolId]);
+    const { rows: [existing] } = await db.query(`SELECT r.id, r.requested_at, u.full_name AS requested_name
+      FROM duplicate_request r LEFT JOIN app_user u ON u.id = r.requested_by
+      WHERE r.school_id = $1 AND r.session_id = $2 AND r.kind = $3 AND r.status = 'pending'
+        AND r.student_id IS NOT DISTINCT FROM $4 AND r.payload = $5::jsonb
+      ORDER BY r.id LIMIT 1`, [req.ctx.schoolId, req.ctx.sessionId, b.kind, b.kind === 'student_edit' ? b.student_id : null, JSON.stringify(payload)]);
+    if (existing) return { ...existing, existing: true, status: 'pending' };
     let title = k.title(payload); if (!title && b.student_id) title = (await db.query('SELECT name_en FROM student WHERE id = $1 AND school_id = $2', [b.student_id, req.ctx.schoolId])).rows[0].name_en;
     const { rows: [r] } = await db.query('INSERT INTO duplicate_request (school_id, session_id, kind, student_id, title, payload, matches, reason, requested_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id, title, status', [req.ctx.schoolId, req.ctx.sessionId, b.kind, b.student_id || null, title, JSON.stringify(payload), JSON.stringify(matches), b.reason, req.ctx.userId]);
     await audit(db, req, { action: 'duplicate_request', entity: 'duplicate_request', entityId: r.id, summary: `Permission asked for duplicate data: ${r.title}`, newData: { reason: b.reason, matches } }); return r;
   });
-  res.status(201).json(out);
+  res.status(out.existing ? 200 : 201).json(out);
 }));
 
 // With permission: all. Others: only what they asked for themselves.

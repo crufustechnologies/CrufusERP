@@ -19,15 +19,19 @@ async function lists(db, req, b) {
   if (b.class_id) await M.mustItem(db, M.scopeOfReq(req), 'class', b.class_id, 'Class');
   if (b.source_id) await M.mustItem(db, M.scopeOfReq(req), 'enquiry_source', b.source_id, 'Source');
 }
-const filters = z.object({ status: z.enum(['new', 'follow_up', 'interested', 'converted', 'closed']).optional(), class_id: z.coerce.number().int().optional(), q: z.string().trim().optional(), due: z.enum(['true']).optional(),
+// Derive the stage from the linked record for existing and new admissions alike.
+const stage = `CASE WHEN st.status_code = 'pending' AND st.status_reason IS NOT NULL THEN 'correction'
+  WHEN st.status_code = 'pending' THEN 'verification'
+  WHEN st.status_code = 'rejected' THEN 'rejected' ELSE x.status_code END`;
+const filters = z.object({ status: z.enum(['new', 'follow_up', 'interested', 'verification', 'correction', 'rejected', 'converted', 'closed']).optional(), class_id: z.coerce.number().int().optional(), q: z.string().trim().optional(), due: z.enum(['true']).optional(),
   page: z.coerce.number().int().min(1).default(1), limit: z.coerce.number().int().min(1).max(200).default(50) });
 async function search(req, paged) {
   const f = req.q, p = [req.ctx.schoolId, req.ctx.sessionId, req.ctx.organizationId], w = ['x.school_id = $1', 'x.session_id = $2'], add = (s, v) => { p.push(v); w.push(s.replaceAll('?', `$${p.length}`)); };
-  if (f.status) add('x.status_code = ?', f.status); if (f.class_id) add('x.class_id = ?', f.class_id);
+  if (f.status) add(stage + ' = ?', f.status); if (f.class_id) add('x.class_id = ?', f.class_id);
   if (f.q) add('(x.student_name ILIKE ? OR x.father_name ILIKE ? OR x.mobile ILIKE ? OR x.enquiry_no ILIKE ?)', `%${f.q}%`);
   if (f.due) w.push(`x.next_follow_up <= (now() AT TIME ZONE 'Asia/Kolkata')::date AND x.status_code NOT IN ('converted','closed')`);
   const { rows: [{ total }] } = await q(`SELECT count(*)::int AS total FROM enquiry x WHERE $3::bigint IS NOT NULL AND ${w.join(' AND ')}`, p);
-  const { rows } = await q(`SELECT x.*, c.name_en AS class_name, s.name_en AS source_name FROM enquiry x LEFT JOIN LATERAL effective_master($3, $1, 'class', ARRAY[x.class_id]) c ON true
+  const { rows } = await q(`SELECT x.*, ${stage} AS status_code, c.name_en AS class_name, s.name_en AS source_name FROM enquiry x LEFT JOIN student st ON st.id = x.student_id LEFT JOIN LATERAL effective_master($3, $1, 'class', ARRAY[x.class_id]) c ON true
     LEFT JOIN LATERAL effective_master($3, $1, 'enquiry_source', ARRAY[x.source_id]) s ON true WHERE ${w.join(' AND ')} ORDER BY x.id DESC ${paged ? `LIMIT ${f.limit} OFFSET ${(f.page - 1) * f.limit}` : 'LIMIT 20000'}`, p);
   return { total, page: f.page, limit: f.limit, rows };
 }
@@ -48,7 +52,9 @@ const get = async (db, req, lock = '') => {
 router.get('/enquiries/:id', all('view'), idParam, h(async (req, res) => {
   const x = await get({ query: q }, req);
   const { rows } = await q('SELECT f.*, u.full_name AS by_name FROM enquiry_follow_up f LEFT JOIN app_user u ON u.id = f.created_by WHERE f.enquiry_id = $1 ORDER BY f.id DESC', [x.id]);
-  res.json({ ...x, follow_ups: rows });
+  const { rows: [progress] } = await q(`SELECT ${stage} AS status_code, CASE WHEN st.status_code IN ('pending','rejected') THEN st.status_reason END AS admission_reason
+    FROM enquiry x LEFT JOIN student st ON st.id = x.student_id WHERE x.id = $1`, [x.id]);
+  res.json({ ...x, ...progress, follow_ups: rows });
 }));
 router.put('/enquiries/:id', all('edit'), requireOpenSession, idParam, body(enquiry.partial()), h(async (req, res) => {
   const out = await tx(async (db) => {
@@ -60,6 +66,17 @@ router.put('/enquiries/:id', all('edit'), requireOpenSession, idParam, body(enqu
   });
   res.json(out);
 }));
+router.post('/enquiries/:id/reopen', all('edit'), requireOpenSession, idParam, h(async (req, res) => {
+  await tx(async (db) => {
+    const x = await get(db, req, 'FOR UPDATE');
+    const result = await db.query(`UPDATE enquiry x SET student_id = NULL, status_code = 'interested'
+      FROM student s WHERE x.id = $1 AND x.session_id = $2 AND x.student_id = s.id AND s.status_code = 'rejected'`, [x.id, req.ctx.sessionId]);
+    if (!result.rowCount) throw E.conflict('Only a rejected admission can be reopened');
+    await audit(db, req, { action: 'reopen', entity: 'enquiry', entityId: x.id, summary: 'Reopened after rejection', oldData: { student_id: x.student_id } });
+  });
+  res.json({ ok: true });
+}));
+
 router.post('/enquiries/:id/follow-ups', all('edit'), requireOpenSession, idParam, body(z.object({ note: z.string().trim().min(1).max(1000), status: z.enum(['follow_up', 'interested', 'closed']), next_follow_up: date })), h(async (req, res) => {
   const out = await tx(async (db) => {
     const x = await get(db, req, 'FOR UPDATE'), b = req.body;

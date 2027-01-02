@@ -32,7 +32,21 @@ async function list(db, scope, type, f = {}) {
   const order = 'ORDER BY m.sort_order, m.name_en, m.id';
   if (!f.limit) return (await db.query(`SELECT m.*, pm.name_en AS parent_name_en, pm.name_hi AS parent_name_hi, pm.code AS parent_code ${from} ${order}`, p)).rows;
   const { rows: [{ total }] } = await db.query(`SELECT count(*)::int AS total ${from}`, p);
-  const { rows } = await db.query(`SELECT m.*, pm.name_en AS parent_name_en, pm.name_hi AS parent_name_hi, pm.code AS parent_code ${from} ${order} LIMIT ${f.limit} OFFSET ${(f.page - 1) * f.limit}`, p);
+  const { rows } = await db.query(`
+    SELECT data.*, creator.full_name AS created_name, base.created_at,
+      editor.full_name AS modified_name, changes.modified_at
+    FROM (SELECT m.*, pm.name_en AS parent_name_en, pm.name_hi AS parent_name_hi, pm.code AS parent_code
+          ${from} ${order} LIMIT ${f.limit} OFFSET ${(f.page - 1) * f.limit}) data
+    JOIN master_item base ON base.id = data.id
+    LEFT JOIN app_user creator ON creator.id = base.created_by
+    LEFT JOIN LATERAL (
+      SELECT updated_at AS modified_at, updated_by FROM master_override
+        WHERE item_id = data.id AND (organization_id = $1 OR school_id = $2)
+      UNION ALL SELECT base.updated_at, base.updated_by WHERE base.updated_at > base.created_at
+      ORDER BY modified_at DESC LIMIT 1
+    ) changes ON true
+    LEFT JOIN app_user editor ON editor.id = changes.updated_by
+    ORDER BY data.sort_order, data.name_en, data.id`, p);
   return { total, page: f.page, limit: f.limit, rows };
 }
 
@@ -168,7 +182,7 @@ async function edit(db, req, scope, type, id, patch, { quiet, action = 'update' 
   if (keys.length) {
     const vals = keys.map((k) => (k === 'extra' ? JSON.stringify(patch.extra) : ['name_hi', 'short_name'].includes(k) ? patch[k] || '' : k === 'parent_id' ? patch[k] || 0 : patch[k]));
     if (ownsItem(scope, old)) {
-      await db.query(`UPDATE master_item SET ${keys.map((k, n) => (k === 'extra' ? `extra = extra || $${n + 2}::jsonb` : k === 'parent_id' ? `parent_id = NULLIF($${n + 2}::bigint, 0)` : `${k} = $${n + 2}`)).join(', ')} WHERE id = $1`, [id, ...vals]);
+      await db.query(`UPDATE master_item SET updated_by = $${keys.length + 2}, ${keys.map((k, n) => (k === 'extra' ? `extra = extra || $${n + 2}::jsonb` : k === 'parent_id' ? `parent_id = NULLIF($${n + 2}::bigint, 0)` : `${k} = $${n + 2}`)).join(', ')} WHERE id = $1`, [id, ...vals, req.ctx.userId]);
     } else { // item of a level above: keep only the difference here
       const col = scope.schoolId ? 'school_id' : 'organization_id';
       await db.query(

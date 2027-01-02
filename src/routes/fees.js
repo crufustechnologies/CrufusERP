@@ -32,7 +32,8 @@ router.post('/students/:id/receipts', can('fees', 'add'), requireOpenSession, id
   res.status(201).json(await tx(async (db) => { const s = await S.getStudent(db, req, req.id, { lock: true }); if (s.enrollment?.session_id !== req.ctx.sessionId) throw E.conflict('This student is not in the selected session'); return takeFee(db, req, s, req.body); }));
 }));
 const listQ = query(z.object({ from: z.string().refine(F.validDate).optional(), to: z.string().refine(F.validDate).optional(), q: z.string().trim().optional(), page: z.coerce.number().int().min(1).default(1), limit: z.coerce.number().int().min(1).max(200).default(50) }));
-const allOnly = (req, res, next) => (req.scope === 'all' ? next() : next(E.forbidden('Permission for all records is needed')));
+// The list shows every student's receipts: never for a student or parent login, whatever the role says
+const allOnly = (req, res, next) => (req.scope === 'all' && !['student', 'parent'].includes(req.ctx.user.user_type) ? next() : next(E.forbidden('Permission for all records is needed')));
 async function list(req, paged) {
   const f = req.q, p = [req.ctx.schoolId, req.ctx.sessionId, f.from || null, f.to || null, f.q ? `%${f.q}%` : null], w = 'r.school_id = $1 AND r.session_id = $2 AND ($3::date IS NULL OR r.receipt_date >= $3) AND ($4::date IS NULL OR r.receipt_date <= $4) AND ($5::text IS NULL OR r.receipt_no ILIKE $5 OR st.name_en ILIKE $5 OR st.admission_no ILIKE $5 OR r.ref_no ILIKE $5)', from = 'FROM fee_receipt r JOIN student st ON st.id = r.student_id';
   const { rows: sum } = await q(`SELECT r.mode_id, count(*)::int AS receipts, sum(r.total)::float AS total ${from} WHERE ${w} AND r.cancelled_at IS NULL GROUP BY 1`, p), { rows: [{ total }] } = await q(`SELECT count(*)::int AS total ${from} WHERE ${w}`, p);

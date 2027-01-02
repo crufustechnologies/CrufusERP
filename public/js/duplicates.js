@@ -18,7 +18,14 @@ export async function guarded(kind, payload, save, { student_id, onSent } = {}) 
       let out = null;
       const m = modal(L('This data is already here', 'यह डेटा पहले से है'), el('div', {}, note('bad', found(duplicates, kind)), el('p', {}, may ? L('If this is really another student, write the reason and save.', 'अगर यह सच में दूसरा विद्यार्थी है तो कारण लिखकर सेव करें।') : L('You can send the filled form for permission. It is saved only when permission is given.', 'भरा हुआ फ़ॉर्म अनुमति के लिए भेज सकते हैं। अनुमति मिलने पर ही सेव होगा।')), payload.fee && !may && note('warn', L('Do not take the fee now. Take it after permission.', 'शुल्क अभी न लें। अनुमति मिलने के बाद लें।')), box(L('Reason', 'कारण'), reason, { required: true })), { foot: [btn(may ? L('Allow and save', 'अनुमति देकर सेव करें') : L('Send for permission', 'अनुमति के लिए भेजें'), async () => {
         const t = reason.value.trim(); if (t.length < 3) { reason.focus(); toast(L('Write the reason', 'कारण लिखें'), true); return; }
-        if (may) out = await save({ duplicate_reason: t }); else { await api('POST', '/duplicate-requests', { kind, student_id, payload, reason: t }); toast(L('Sent for permission', 'अनुमति के लिए भेजा गया')); onSent?.(); }
+        if (may) out = await save({ duplicate_reason: t }); else {
+          const request = await api('POST', '/duplicate-requests', { kind, student_id, payload, reason: t });
+          if (request.existing) {
+            m.close();
+            modal(L('Already pending', 'अनुमति बाकी है'), el('div', {}, el('p', {}, '#' + request.id + ' · ' + request.requested_name + ' · ' + when(request.requested_at)), el('a', { href: '#/duplicates', onclick: () => document.querySelector('dialog[open]')?.close() }, L('View requests', 'अनुरोध देखें'))));
+            return;
+          }
+          toast(L('Sent for permission', 'अनुमति के लिए भेजा गया')); onSent?.(); }
         m.close();
       }, 'main')] });
       m.d.addEventListener('close', () => done(out));
@@ -31,7 +38,7 @@ export async function duplicates() {
   const f = { status: '', page: 1 }, out = el('div'), may = can('duplicates.approve');
   const load = async (page = 1) => {
     f.page = page; const r = await get(`/duplicate-requests${qs(f)}`), show = (x) => (x.kind === 'enquiry' ? `#/enquiries/${x.result_id}` : `#/students/${x.result_id}`);
-    out.replaceChildren(...(r.rows.length ? r.rows.map((x) => el('section.sheet', {}, el('div.bar', {}, el('h2.grow', {}, x.title, ' ', el('span.dim.small', { style: 'font-weight:400' }, KIND[x.kind]())), stamp(ST[x.status][1](), ST[x.status][0])), found(x.matches, x.kind),
+    out.replaceChildren(...(r.rows.length ? r.rows.map((x) => el('section.sheet', {}, el('div.bar', {}, el('h2.grow', {}, '#' + x.id + ' · ', x.title, ' ', el('span.dim.small', { style: 'font-weight:400' }, KIND[x.kind]())), stamp(ST[x.status][1](), ST[x.status][0])), found(x.matches, x.kind),
       x.filled && el('div.dl', {}, Object.entries(x.filled).map(([k, v]) => el('div', {}, el('span', {}, FL()[k]), el('b', {}, k === 'dob' ? dmy(v) : v)))), el('p', { style: 'margin-top:.6rem' }, el('b', {}, `${L('Reason', 'कारण')}: `), x.reason, el('span.dim', {}, ` – ${x.requested_name}, ${when(x.requested_at)}`)), x.decided_at && el('p', {}, el('b', {}, `${ST[x.status][1]()}: `), x.decision_note || '', el('span.dim', {}, ` – ${x.decided_name}, ${when(x.decided_at)}`)),
       el('div.bar', {}, x.status === 'pending' && may && [btn(L('Allow, save the form', 'अनुमति दें, फ़ॉर्म सेव करें'), () => ask(x.title, L('The form is saved at once, exactly as it was filled.', 'फ़ॉर्म जैसा भरा गया था वैसा ही तुरंत सेव होगा।'), L('Allow', 'अनुमति दें'), async (note0) => { const d = await api('POST', `/duplicate-requests/${x.id}/approve`, note0 ? { note: note0 } : {}); toast(d.admission_no ? `${L('Saved. Admission No.', 'सेव हुआ। प्रवेश नंबर')} ${d.admission_no}` : L('Saved', 'सेव हुआ')); await load(f.page); }, { input: L('Note (optional)', 'टिप्पणी (वैकल्पिक)'), required: false }), 'main'), btn(L('Refuse', 'मना करें'), () => ask(x.title, L('The form is not saved.', 'फ़ॉर्म सेव नहीं होगा।'), L('Refuse', 'मना करें'), async (t) => { await api('POST', `/duplicate-requests/${x.id}/reject`, { note: t }); await load(f.page); }, { danger: true, input: L('Reason', 'कारण') }), 'danger')], x.status === 'approved' && x.result_id && el('a', { href: show(x) }, L('Open the record', 'रिकॉर्ड खोलें'))))) : [note('', L('Nothing is waiting here.', 'यहाँ कुछ इंतज़ार में नहीं है।'))]), pager(r, load));
   };

@@ -84,8 +84,38 @@ module.exports = ({ base, guard, scopeOf, optionsGuard }) => {
   }));
 
   router.get(`${base}/:type/items`, guard('view'), query(filters), withType(async (req, res, s, t) => res.json({ type: t, ...(await M.list(M.DB, s, t.code, req.q)) })));
-  router.post(`${base}/:type/items`, guard('add'), body(itemBody), withType(async (req, res, s, t) => res.status(201).json(await tx((db) => M.add(db, req, s, t, req.body)))));
+  router.post(`${base}/:type/items`, guard('add'), body(itemBody.extend({
+    school_ids: z.array(z.number().int().positive()).min(1).max(200).optional()
+  })), withType(async (req, res, s, t) => {
+    const { school_ids, ...values } = req.body;
+    const result = await tx(async db => {
+      if (!school_ids) return M.add(db, req, s, t, values);
+      if (s.schoolId || !s.orgId) throw E.forbidden('Use group masters to select multiple schools');
+      const ids = [...new Set(school_ids)].sort((a,b)=>a-b);
+      const targets = await db.query(
+        `SELECT id FROM school WHERE organization_id=$1 AND is_active AND id=ANY($2::bigint[])
+         ORDER BY id FOR SHARE`, [s.orgId,ids]);
+      if (targets.rowCount !== ids.length) throw E.forbidden('Select active schools of this group only');
+      const items = [];
+      for (const schoolId of ids) {
+        const ctx = { ...req.ctx, schoolId, sessionId:null };
+        const request = Object.assign(Object.create(req),{ctx});
+        items.push(await M.add(db,request,{ ...s,schoolId },t,values));
+      }
+      return {added:items.length};
+    });
+    res.status(201).json(result);
+  }));
   router.put(`${base}/:type/items/:itemId`, guard('edit'), body(itemBody.omit({ code: true }).partial()), withType(async (req, res, s, t) => res.json(await tx((db) => M.edit(db, req, s, t, id(req), req.body)))));
+  router.post(`${base}/:type/items/bulk-delete`, guard('delete'), body(z.object({
+    ids: z.array(z.number().int().positive()).min(1).max(2000)
+  })), withType(async (req, res, s, t) => {
+    const ids = [...new Set(req.body.ids)];
+    await tx(async db => {
+      for (const itemId of ids) await M.remove(db, req, s, t, itemId);
+    });
+    res.json({ deleted: ids.length });
+  }));
   router.delete(`${base}/:type/items/:itemId`, guard('delete'), withType(async (req, res, s, t) => { await tx((db) => M.remove(db, req, s, t, id(req))); res.json({ ok: true }); }));
   // forget the changes made at this level and follow the level above again
   router.post(`${base}/:type/items/:itemId/reset`, guard('edit'), withType(async (req, res, s, t) => {
